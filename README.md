@@ -470,9 +470,9 @@ key resistance evidence used by the interpretation logic.
 | Column | Description |
 |---|---|
 | Isolate | Isolate identifier |
-| clarithromycin_call | Final clarithromycin interpretation |
+| clarithromycin_epic | Clinical reporting statement for clarithromycin based on evaluated resistance determinants |
 | clarithromycin_reason | Primary rule or evidence supporting the interpretation |
-| amikacin_call | Final amikacin interpretation |
+| amikacin_epic | Clinical reporting statement for amikacin based on evaluated rrs positions |
 | amikacin_reason | Primary rule or evidence supporting the interpretation |
 | `rrl_*` | Observed bases or mixed states at evaluated `rrl` positions |
 | `erm41_28` | Observed base at `erm41` position 28 |

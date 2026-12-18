@@ -793,350 +793,95 @@ def call_erm41_truncation(
 # Clarithromycin interpretation
 # ============================================================
 
-def interpret_clarithro(
-    iso: str,
-    rrl_calls: Dict[int, str],
-    erm41_trunc: str,
-    erm41_19: str,
-    erm41_28: str,
-) -> Tuple[str, str]:
+# Clinical statements are kept separate from genetic evidence.
+PRIORITY = {"NOT_PREDICTED": 1, "INDETERMINATE": 2, "POSSIBLE": 3, "PREDICTED": 4}
+EPIC = {
+    "rrl": {
+        "PREDICTED": "Acquired high level macrolide resistance is predicted. Whole-genome sequencing detected a resistance-associated mutation in rrl.",
+        "POSSIBLE": "Acquired high level macrolide resistance is possible. Whole-genome sequencing detected mixed alleles, including a resistance-associated variant, in rrl.",
+        "INDETERMINATE": "Acquired high level macrolide resistance cannot be determined genotypically. Sequencing coverage was insufficient at one or more required rrl positions.",
+        "NOT_PREDICTED": "Acquired high level macrolide resistance is not genotypically predicted. Whole-genome sequencing detected no resistance-associated mutations at the evaluated rrl positions. This result does not assess erm-mediated inducible resistance.",
+    },
+    "rrs": {
+        "PREDICTED": "Amikacin resistance is predicted. Whole-genome sequencing detected a resistance-associated mutation in rrs.",
+        "POSSIBLE": "Amikacin resistance is possible. Whole-genome sequencing detected mixed alleles, including a resistance-associated variant in rrs.",
+        "INDETERMINATE": "Amikacin resistance cannot be determined genotypically. Sequencing coverage was insufficient at one or more required rrs positions.",
+        "NOT_PREDICTED": "Amikacin resistance is not predicted. Whole-genome sequencing detected no resistance-associated mutations at the evaluated rrs positions.",
+    },
+    "erm41": {
+        "PREDICTED": "Inducible macrolide resistance is predicted. Whole-genome sequencing of the erm(41) gene was consistent with a functional gene.",
+        "INDETERMINATE": "Inducible macrolide resistance cannot be determined genotypically. Sequencing coverage of the erm(41) gene was insufficient",
+    },
+    "erm39": {
+        "PREDICTED": "Inducible macrolide resistance is predicted. Whole-genome sequencing of the erm(39) was consistent with a functional gene.",
+        "INDETERMINATE": "Inducible macrolide resistance cannot be determined genotypically. Sequencing quality or target coverage was insufficient to resolve the relevant erm determinant.",
+    },
+    "erm55": {
+        "PREDICTED": "Inducible macrolide resistance is predicted. Whole-genome sequencing detected erm(55).",
+    },
+}
 
-    # --------------------------------------------------------
-    # Definitive rrl mutation
-    # --------------------------------------------------------
 
-    for pos in RRL_SITES:
+def assess_ribosomal(gene, calls, display):
+    sites = RRL_SITES if gene == "rrl" else RRS_SITES
+    groups = {s: [] for s in ("MUT", "MIXED", "INDETERMINATE", "WT")}
+    for p in sites:
+        state = calls.get(p, "INDETERMINATE")
+        groups[state if state in groups else "INDETERMINATE"].append(f"{p}={display.get(p, 'N')}")
+    labels = {"MUT": "resistance-associated mutation", "MIXED": "mixed alleles", "INDETERMINATE": "uncallable positions", "WT": "reference alleles"}
+    reason = "; ".join(f"{gene} {labels[s]}: {', '.join(v)}" for s, v in groups.items() if v)
+    status = next(status for state, status in [("MUT", "PREDICTED"), ("MIXED", "POSSIBLE"), ("INDETERMINATE", "INDETERMINATE"), ("WT", "NOT_PREDICTED")] if groups[state])
+    return gene, status, reason
 
-        if rrl_calls.get(pos) == "MUT":
 
-            return (
-                "Resistant",
-                f"Resistant; mutation at rrl position {pos}",
-            )
-
-    # --------------------------------------------------------
-    # Mixed / indeterminate rrl states
-    # --------------------------------------------------------
-
-    any_rrl_mixed_pos = next(
-        (
-            p
-            for p in RRL_SITES
-            if rrl_calls.get(p) == "MIXED"
-        ),
-        None,
-    )
-
-    any_rrl_indet = any(
-        rrl_calls.get(p) == "INDETERMINATE"
-        for p in RRL_SITES
-    )
-
-    # --------------------------------------------------------
-    # Helper for erm41 resistance evidence
-    # --------------------------------------------------------
-
-    def erm41_resistance_evidence() -> Optional[str]:
-
-        if erm41_trunc != "NOT_TRUNCATED":
-            return None
-
-        if erm41_28 == "MIXED":
-            return "MIXED_28"
-
-        if erm41_19 == "MIXED":
-            return "MIXED_19"
-
-        if (
-            erm41_28 == "N"
-            or erm41_19 == "N"
-        ):
-            return "INDET"
-
-        if erm41_28 == "C":
-            return None
-
-        if erm41_28 == "T":
-
-            if erm41_19 == "C":
-                return "RES_19"
-
-            if erm41_19 == "T":
-                return None
-
+def assess_erm41(trunc, b19, b28):
+    if trunc == "NOT_APPLICABLE":
         return None
-
-    # --------------------------------------------------------
-    # Mixed rrl mutation
-    # --------------------------------------------------------
-
-    if any_rrl_mixed_pos is not None:
-
-        ev = erm41_resistance_evidence()
-
-        if ev == "RES_19":
-
-            return (
-                "Resistant",
-                "Resistant; erm41 genotype 28=T and 19=C",
-            )
-
-        if ev == "MIXED_28":
-
-            return (
-                "Resistance possible",
-                "Resistance possible; mixed genotype "
-                "at erm41 position 28",
-            )
-
-        if ev == "MIXED_19":
-
-            return (
-                "Resistance possible",
-                "Resistance possible; mixed genotype "
-                "at erm41 position 19",
-            )
-
-        return (
-            "Resistance possible",
-            "Resistance possible; mixed genotype "
-            f"at rrl position {any_rrl_mixed_pos}",
-        )
-
-    # --------------------------------------------------------
-    # rrl not fully callable
-    # --------------------------------------------------------
-
-    if any_rrl_indet:
-
-        if erm41_trunc == "TRUNCATED":
-
-            return (
-                "Susceptible",
-                "Susceptible; erm41 truncated",
-            )
-
-        if erm41_trunc == "NOT_TRUNCATED":
-
-            if erm41_28 == "MIXED":
-
-                return (
-                    "Resistance possible",
-                    "Resistance possible; mixed genotype "
-                    "at erm41 position 28",
-                )
-
-            if erm41_28 == "N":
-
-                return (
-                    "Indeterminate",
-                    "Indeterminate; insufficient depth "
-                    "at erm41 position 28",
-                )
-
-            if erm41_28 == "C":
-
-                return (
-                    "Susceptible",
-                    "Susceptible; erm41 full-length "
-                    "and position 28 = C",
-                )
-
-            if erm41_28 == "T":
-
-                if erm41_19 == "MIXED":
-
-                    return (
-                        "Resistance possible",
-                        "Resistance possible; mixed genotype "
-                        "at erm41 position 19",
-                    )
-
-                if erm41_19 == "N":
-
-                    return (
-                        "Indeterminate",
-                        "Indeterminate; insufficient depth "
-                        "at erm41 position 19",
-                    )
-
-                if erm41_19 == "C":
-
-                    return (
-                        "Resistant",
-                        "Resistant; erm41 genotype "
-                        "28=T and 19=C",
-                    )
-
-                if erm41_19 == "T":
-
-                    return (
-                        "Susceptible",
-                        "Susceptible; erm41 full-length "
-                        "with 28=T and 19=T",
-                    )
-
-        if erm41_trunc == "NOT_APPLICABLE":
-
-            return (
-                "Indeterminate",
-                "Indeterminate; rrl not callable",
-            )
-
-        if erm41_trunc == "INDETERMINATE":
-
-            return (
-                "Indeterminate",
-                "Indeterminate; rrl not callable and "
-                "erm41 not callable for truncation assessment",
-            )
-
-        return (
-            "Indeterminate",
-            "Indeterminate; rrl not callable",
-        )
-
-    # --------------------------------------------------------
-    # rrl adequately covered and no mutation detected
-    # --------------------------------------------------------
-
-    if erm41_trunc == "NOT_APPLICABLE":
-
-        return (
-            "Susceptible",
-            "Susceptible; no evaluated clarithromycin "
-            "resistance determinant detected",
-        )
-
-    if erm41_trunc == "TRUNCATED":
-
-        return (
-            "Susceptible",
-            "Susceptible; erm41 truncated",
-        )
-
-    if erm41_trunc == "INDETERMINATE":
-
-        return (
-            "Indeterminate",
-            "Indeterminate; erm41 not callable "
-            "for truncation assessment",
-        )
-
-    if erm41_28 == "MIXED":
-
-        return (
-            "Resistance possible",
-            "Resistance possible; mixed genotype "
-            "at erm41 position 28",
-        )
-
-    if erm41_28 == "N":
-
-        return (
-            "Indeterminate",
-            "Indeterminate; insufficient depth "
-            "at erm41 position 28",
-        )
-
-    if erm41_28 == "C":
-
-        return (
-            "Susceptible",
-            "Susceptible; erm41 full-length "
-            "and position 28 = C",
-        )
-
-    if erm41_28 == "T":
-
-        if erm41_19 == "MIXED":
-
-            return (
-                "Resistance possible",
-                "Resistance possible; mixed genotype "
-                "at erm41 position 19",
-            )
-
-        if erm41_19 == "N":
-
-            return (
-                "Indeterminate",
-                "Indeterminate; insufficient depth "
-                "at erm41 position 19",
-            )
-
-        if erm41_19 == "C":
-
-            return (
-                "Resistant",
-                "Resistant; erm41 genotype 28=T and 19=C",
-            )
-
-        if erm41_19 == "T":
-
-            return (
-                "Susceptible",
-                "Susceptible; erm41 full-length "
-                "with 28=T and 19=T",
-            )
-
-    return (
-        "Indeterminate",
-        "Indeterminate; unable to resolve erm41 rules",
-    )
-
-
-# ============================================================
-# Amikacin interpretation
-# ============================================================
-
-def interpret_amikacin(
-    iso: str,
-    rrs_calls: Dict[int, str],
-) -> Tuple[str, str]:
-
-    for pos in RRS_SITES:
-
-        if rrs_calls.get(pos) == "MUT":
-
-            return (
-                "Resistant",
-                f"Resistant; mutation at rrs position {pos}",
-            )
-
-    mixed_pos = next(
-        (
-            p
-            for p in RRS_SITES
-            if rrs_calls.get(p) == "MIXED"
-        ),
-        None,
-    )
-
-    if mixed_pos is not None:
-
-        return (
-            "Resistance possible",
-            "Resistance possible; mixed genotype "
-            f"at rrs position {mixed_pos}",
-        )
-
-    if any(
-        rrs_calls.get(p) == "INDETERMINATE"
-        for p in RRS_SITES
-    ):
-
-        return (
-            "Indeterminate",
-            "Indeterminate; insufficient depth "
-            "at one or more rrs target sites",
-        )
-
-    return (
-        "Susceptible",
-        "Susceptible; all rrs target sites match "
-        "reference alleles with adequate depth",
-    )
+    evidence = f"erm41 truncation={trunc}, position 28={b28}, position 19={b19}"
+    if trunc == "TRUNCATED":
+        status, detail = "NOT_PREDICTED", "characteristic truncation; consistent with nonfunctional gene"
+    elif trunc != "NOT_TRUNCATED":
+        status, detail = "INDETERMINATE", "truncation assessment unresolved"
+    elif b28 == "C" or (b28 == "T" and b19 == "T"):
+        status, detail = "NOT_PREDICTED", "genotype consistent with nonfunctional gene"
+    elif b28 == "T" and b19 == "C":
+        status, detail = "PREDICTED", "genotype consistent with functional gene"
+    else:
+        status, detail = "INDETERMINATE", "gene functionality unresolved (mixed, unexpected or uncallable relevant allele)"
+    return "erm41", status, f"{evidence}; {detail}; evaluate with species identification (M. abscessus complex)"
+
+
+def assess_erm39(detected, base):
+    if detected != "Y":
+        return None
+    if base == "G":
+        status, detail = "PREDICTED", "intact GTG initiation codon; consistent with functional gene"
+    elif base == "C":
+        status, detail = "NOT_PREDICTED", "GTG to CTG initiation codon; consistent with nonfunctional gene"
+    else:
+        status = "INDETERMINATE"
+        detail = "mixed initiation codon alleles" if "/" in base else "uncallable initiation codon" if base == "N" else "unexpected initiation codon allele"
+    return "erm39", status, f"erm39 detected, position 1={base}; {detail}; evaluate with species identification (M. fortuitum)"
+
+
+def select_reporting(assessments):
+    assessments = [a for a in assessments if a is not None]
+    candidates = [(PRIORITY[status], EPIC[gene][status]) for gene, status, _ in assessments if status in EPIC[gene]]
+    highest = max(p for p, _ in candidates)
+    return "; ".join(dict.fromkeys(msg for p, msg in candidates if p == highest)), "; ".join(reason for _, _, reason in assessments)
+
+
+def interpret_clarithro(rrl_calls, rrl_display, erm41_trunc, erm41_19, erm41_28, erm39, erm39_display, erm55):
+    return select_reporting([
+        assess_erm41(erm41_trunc, erm41_19, erm41_28),
+        assess_erm39(erm39, erm39_display),
+        ("erm55", "PREDICTED", "erm55 detected within assay thresholds; evaluate with species identification (M. chelonae)") if erm55 == "Y" else None,
+        assess_ribosomal("rrl", rrl_calls, rrl_display),
+    ])
+
+
+def interpret_amikacin(rrs_calls, rrs_display):
+    return select_reporting([assess_ribosomal("rrs", rrs_calls, rrs_display)])
 
 
 # ============================================================
@@ -1304,9 +1049,9 @@ def main():
         ["Isolate"]
         +
         [
-            "clarithromycin_call",
+            "clarithromycin_epic",
             "clarithromycin_reason",
-            "amikacin_call",
+            "amikacin_epic",
             "amikacin_reason",
         ]
         +
@@ -1526,84 +1271,16 @@ def main():
             # ------------------------------------------------
 
             clar_call, clar_reason = interpret_clarithro(
-                iso,
-                rrl_calls,
-                erm41_trunc,
-                erm41_19,
-                erm41_28,
+                rrl_calls, rrl_display, erm41_trunc, erm41_19, erm41_28,
+                erm39, erm39_display, erm55,
             )
-
-            amk_call, amk_reason = interpret_amikacin(
-                iso,
-                rrs_calls,
-            )
-
-            # ------------------------------------------------
-            # erm39 / erm55 modifiers
-            # ------------------------------------------------
+            amk_call, amk_reason = interpret_amikacin(rrs_calls, rrs_display)
 
             notes: List[str] = []
-
             if erm39 == "Y":
-
-                notes.append(
-                    ERM39_NOTE
-                )
-
-                if clar_call != "Resistant":
-
-                    if erm39_state == "MUT":
-
-                        clar_call = "Susceptible"
-                        clar_reason = (
-                            "Susceptible; mutation in erm39 "
-                            "initiation codon detected "
-                            "(GTG->CTG)"
-                        )
-
-                    elif erm39_state == "MIXED":
-
-                        clar_call = "Resistance possible"
-                        clar_reason = (
-                            "Resistance possible; mixed genotype "
-                            "at erm39 initiation codon"
-                        )
-
-                    elif erm39_state == "WT":
-
-                        clar_call = "Resistant"
-                        clar_reason = (
-                            "Resistant; erm39 detected with "
-                            "intact GTG initiation codon"
-                        )
-
-                    else:
-
-                        clar_call = "Resistant"
-                        clar_reason = (
-                            "Resistant; erm39 detected; "
-                            "initiation codon not callable"
-                        )
-
+                notes.append(ERM39_NOTE)
             if erm55 == "Y":
-
-                notes.append(
-                    ERM55_NOTE
-                )
-
-                if clar_call != "Resistant":
-
-                    clar_call = (
-                        "Resistance possible"
-                    )
-
-                    if not clar_reason.startswith(
-                        "Resistance possible"
-                    ):
-                        clar_reason = (
-                            "Resistance possible; "
-                            "erm55 detected"
-                        )
+                notes.append(ERM55_NOTE)
 
             # ------------------------------------------------
             # Write interpretation.tsv
@@ -1706,4 +1383,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
